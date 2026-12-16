@@ -169,11 +169,6 @@ Resources:
           Value: !Ref FrontendSubfolder
         - Name: AMPLIFY_DIFF_DEPLOY
           Value: 'true'
-        - Name: VITE_API_URL
-          Value: !If
-            - ShouldDeployService
-            - !Sub 'https://${BackendExpressService.Endpoint}'
-            - 'http://localhost:8000'
         - Name: VITE_USER_POOL_ID
           Value: !Ref CognitoUserPool
         - Name: VITE_USER_POOL_CLIENT_ID
@@ -204,6 +199,12 @@ Resources:
       AppId: !GetAtt AmplifyApp.AppId
       BranchName: !Ref GitBranchName
       EnableAutoBuild: true
+      EnvironmentVariables:
+        - Name: VITE_API_URL
+          Value: !If
+            - ShouldDeployService
+            - !Sub 'https://${BackendExpressService.Endpoint}'
+            - 'http://localhost:8000'
 
 Outputs:
   EcrRepositoryUri:
