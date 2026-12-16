@@ -168,7 +168,7 @@ Resources:
         - Name: AMPLIFY_MONOREPO_APP_ROOT
           Value: !Ref FrontendSubfolder
         - Name: AMPLIFY_DIFF_DEPLOY
-          Value: 'true'
+          Value: 'false'
         - Name: VITE_USER_POOL_ID
           Value: !Ref CognitoUserPool
         - Name: VITE_USER_POOL_CLIENT_ID
