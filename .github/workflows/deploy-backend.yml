@@ -15,7 +15,7 @@ permissions:
 
 env:
   AWS_REGION: ap-southeast-1
-  ECR_REPOSITORY: ecs-express-health-demo-api
+  ECR_REPOSITORY: ecs-express-health-demo
   ECS_SERVICE_NAME: ecs-express-health-demo-api
 
 jobs:

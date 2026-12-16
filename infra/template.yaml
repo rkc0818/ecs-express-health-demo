@@ -38,7 +38,7 @@ Resources:
   BackendEcrRepository:
     Type: AWS::ECR::Repository
     Properties:
-      RepositoryName: !Sub '${ProjectName}-api'
+      RepositoryName: !Sub '${ProjectName}'
       EmptyOnDelete: true
       ImageScanningConfiguration:
         ScanOnPush: false
