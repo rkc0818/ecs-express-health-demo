@@ -203,7 +203,7 @@ Resources:
         - Name: VITE_API_URL
           Value: !If
             - ShouldDeployService
-            - !Sub 'https://${BackendExpressService.Endpoint}'
+            - !GetAtt BackendExpressService.Endpoint
             - 'http://localhost:8000'
 
 Outputs:
@@ -212,7 +212,7 @@ Outputs:
     Value: !GetAtt BackendEcrRepository.RepositoryUri
   FrontendUrl:
     Description: Live AWS Amplify Frontend URL
-    Value: !Sub 'https://${GitBranchName}.${AmplifyApp.DefaultDomain}'
+    Value: !GetAtt BackendExpressService.Endpoint
   BackendApiUrl:
     Condition: ShouldDeployService
     Description: Auto-provisioned HTTPS Endpoint for ARM64 ECS Express Mode
