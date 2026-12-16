@@ -212,11 +212,11 @@ Outputs:
     Value: !GetAtt BackendEcrRepository.RepositoryUri
   FrontendUrl:
     Description: Live AWS Amplify Frontend URL
-    Value: !GetAtt BackendExpressService.Endpoint
+    Value: !Sub 'https://${GitBranchName}.${AmplifyApp.DefaultDomain}'
   BackendApiUrl:
     Condition: ShouldDeployService
     Description: Auto-provisioned HTTPS Endpoint for ARM64 ECS Express Mode
-    Value: !Sub 'https://${BackendExpressService.Endpoint}'
+    Value: !GetAtt BackendExpressService.Endpoint
   CognitoUserPoolId:
     Description: Cognito User Pool ID
     Value: !Ref CognitoUserPool
