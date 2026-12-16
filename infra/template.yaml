@@ -1,0 +1,224 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Monorepo Amplify (Subfolder) + Cognito + ARM64 FastAPI on ECS Express Mode + ECR
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: ecs-express-health-demo
+  DeployBackendService:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Set to 'false' on initial stack creation to provision ECR first; set to 'true' after pushing the ARM64 image.
+  ImageTag:
+    Type: String
+    Default: latest
+  FrontendSubfolder:
+    Type: String
+    Default: frontend
+    Description: Monorepo subfolder containing the React frontend
+  GitHubRepoUrl:
+    Type: String
+    Description: HTTPS URL of your GitHub monorepo
+  GitHubAccessToken:
+    Type: String
+    NoEcho: true
+    Description: GitHub Personal Access Token (with repo scope)
+  GitBranchName:
+    Type: String
+    Default: main
+
+Conditions:
+  ShouldDeployService: !Equals [!Ref DeployBackendService, 'true']
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # 1. Amazon ECR Repository (with lifecycle rule to keep costs near zero)
+  # ---------------------------------------------------------------------------
+  BackendEcrRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub '${ProjectName}-api'
+      EmptyOnDelete: true
+      ImageScanningConfiguration:
+        ScanOnPush: false
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Keep only last 3 images",
+                "selection": {
+                  "tagStatus": "any",
+                  "countType": "imageCountMoreThan",
+                  "countNumber": 3
+                },
+                "action": { "type": "expire" }
+              }
+            ]
+          }
+
+  # ---------------------------------------------------------------------------
+  # 2. Amazon Cognito Local User Pool
+  # ---------------------------------------------------------------------------
+  CognitoUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub '${ProjectName}-user-pool'
+      AutoVerifiedAttributes:
+        - email
+      UsernameAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+          RequireUppercase: true
+
+  CognitoUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub '${ProjectName}-web-client'
+      UserPoolId: !Ref CognitoUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
+  # ---------------------------------------------------------------------------
+  # 3. IAM Roles for Amazon ECS Express Mode
+  # ---------------------------------------------------------------------------
+  EcsExpressExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}-ecs-exec-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+
+  EcsExpressInfrastructureRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}-ecs-infra-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSInfrastructureRoleforExpressGatewayServices
+
+  # ---------------------------------------------------------------------------
+  # 4. Amazon ECS Express Gateway Service (ARM64 Graviton + Lowest Fargate Tier)
+  # ---------------------------------------------------------------------------
+  BackendExpressService:
+    Type: AWS::ECS::ExpressGatewayService
+    Condition: ShouldDeployService
+    DependsOn:
+      - EcsExpressExecutionRole
+      - EcsExpressInfrastructureRole
+    Properties:
+      ServiceName: !Sub '${ProjectName}-api'
+      Cpu: '256'
+      Memory: '512'
+      CpuArchitecture: ARM64
+      HealthCheckPath: '/health'
+      ExecutionRoleArn: !GetAtt EcsExpressExecutionRole.Arn
+      InfrastructureRoleArn: !GetAtt EcsExpressInfrastructureRole.Arn
+      ScalingTarget:
+        MinTaskCount: 1
+        MaxTaskCount: 2
+        AutoScalingMetric: AVERAGE_CPU
+        AutoScalingTargetValue: 70
+      PrimaryContainer:
+        Image: !Sub '${BackendEcrRepository.RepositoryUri}:${ImageTag}'
+        ContainerPort: 8000
+        Environment:
+          - Name: AWS_REGION
+            Value: !Ref AWS::Region
+          - Name: COGNITO_USER_POOL_ID
+            Value: !Ref CognitoUserPool
+          - Name: COGNITO_APP_CLIENT_ID
+            Value: !Ref CognitoUserPoolClient
+          - Name: FRONTEND_ORIGIN
+            Value: !Sub 'https://${GitBranchName}.${AmplifyApp.DefaultDomain}'
+
+  # ---------------------------------------------------------------------------
+  # 5. AWS Amplify App & Branch (Monorepo Subfolder Configuration)
+  # ---------------------------------------------------------------------------
+  AmplifyApp:
+    Type: AWS::Amplify::App
+    Properties:
+      Name: !Sub '${ProjectName}-frontend'
+      Repository: !Ref GitHubRepoUrl
+      AccessToken: !Ref GitHubAccessToken
+      Platform: WEB
+      EnvironmentVariables:
+        - Name: AMPLIFY_MONOREPO_APP_ROOT
+          Value: !Ref FrontendSubfolder
+        - Name: AMPLIFY_DIFF_DEPLOY
+          Value: 'true'
+        - Name: VITE_API_URL
+          Value: !If
+            - ShouldDeployService
+            - !Sub 'https://${BackendExpressService.Endpoint}'
+            - 'http://localhost:8000'
+        - Name: VITE_USER_POOL_ID
+          Value: !Ref CognitoUserPool
+        - Name: VITE_USER_POOL_CLIENT_ID
+          Value: !Ref CognitoUserPoolClient
+      BuildSpec: !Sub |
+        version: 1
+        applications:
+          - appRoot: ${FrontendSubfolder}
+            frontend:
+              phases:
+                preBuild:
+                  commands:
+                    - npm ci
+                build:
+                  commands:
+                    - npm run build
+              artifacts:
+                baseDirectory: dist
+                files:
+                  - '**/*'
+              cache:
+                paths:
+                  - node_modules/**/*
+
+  AmplifyBranch:
+    Type: AWS::Amplify::Branch
+    Properties:
+      AppId: !GetAtt AmplifyApp.AppId
+      BranchName: !Ref GitBranchName
+      EnableAutoBuild: true
+
+Outputs:
+  EcrRepositoryUri:
+    Description: ECR Repository URI for pushing ARM64 backend images
+    Value: !GetAtt BackendEcrRepository.RepositoryUri
+  FrontendUrl:
+    Description: Live AWS Amplify Frontend URL
+    Value: !Sub 'https://${GitBranchName}.${AmplifyApp.DefaultDomain}'
+  BackendApiUrl:
+    Condition: ShouldDeployService
+    Description: Auto-provisioned HTTPS Endpoint for ARM64 ECS Express Mode
+    Value: !Sub 'https://${BackendExpressService.Endpoint}'
+  CognitoUserPoolId:
+    Description: Cognito User Pool ID
+    Value: !Ref CognitoUserPool
+  CognitoClientId:
+    Description: Cognito App Client ID
+    Value: !Ref CognitoUserPoolClient
